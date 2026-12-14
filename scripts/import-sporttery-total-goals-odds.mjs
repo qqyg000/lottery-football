@@ -49,6 +49,8 @@ const LEAGUE_NAME_COMPETITIONS = new Map([
   ['英超', 'PREMIER_LEAGUE'],
   ['西甲', 'LA_LIGA'],
   ['意甲', 'SERIE_A'],
+  ['意大利杯', 'SERIE_A'],
+  ['意杯', 'SERIE_A'],
   ['德甲', 'BUNDESLIGA'],
   ['法甲', 'LIGUE_1'],
   ['葡超', 'PRIMEIRA_LIGA'],

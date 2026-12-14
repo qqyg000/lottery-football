@@ -6,6 +6,7 @@ import com.eason.worldcup.model.HistoricalMatch;
 import com.eason.worldcup.model.HistoricalMatchType;
 import com.eason.worldcup.model.MatchSchedule;
 import com.eason.worldcup.model.RecommendationBacktestResponse;
+import com.eason.worldcup.model.SportteryOdds;
 import com.eason.worldcup.model.UserConfig;
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +65,40 @@ class PredictionServiceTest {
                     "2025-02-15", "2025-11-30", "2026-02-28", "2026-12-06")));
 
     private final PredictionService predictionService = new PredictionService(null, null, null);
+
+    @Test
+    void shouldIsolateCachedMarketsAndKeepOpeningOddsAcrossBacktests() {
+        LocalDate date = LocalDate.of(2026, 6, 24);
+        MatchSchedule bundled = completedSchedule("A", date, LocalTime.NOON, "法国", "德国", 1, 0);
+        bundled.setSportteryMatchId("HIS-SPT-1");
+        bundled.setSportteryNormalOdds(new SportteryOdds(2.0, 3.0, 4.0, "初盘"));
+        MatchSchedule recent = completedSchedule("B", date, LocalTime.MIDNIGHT, "日本", "韩国", 1, 2);
+        DataRepository repository = mock(DataRepository.class);
+        when(repository.getSchedules()).thenReturn(List.of(bundled, recent));
+        SportteryMarketSelectionService markets = mock(SportteryMarketSelectionService.class);
+        when(markets.applyCachedSelections(any())).thenAnswer(invocation -> {
+            List<MatchSchedule> pending = invocation.getArgument(0);
+            assertEquals(List.of("B"), pending.stream().map(MatchSchedule::getMatchId).toList());
+            pending.get(0).setSportteryMatchId("2");
+            pending.get(0).setSportteryNormalOdds(new SportteryOdds(1.5, 3.5, 5.0, "缓存"));
+            return 1;
+        });
+        TeamStrengthService strength = mock(TeamStrengthService.class);
+        var expected = new TeamStrengthService.AdjustedExpectedGoals(1.3, 1.4, 5);
+        when(strength.calculatePreTournamentExpectedGoals(any(), any(), any(), any(), any(), any(), any())).thenReturn(expected);
+        when(strength.calculateCurrentExpectedGoals(any(), eq(date), any(), any(), any(), any(), any(), any())).thenReturn(expected);
+        PredictionService service = new PredictionService(repository, strength, markets);
+
+        for (boolean previous : List.of(false, true)) {
+            var result = service.queryRecommendationBacktest(
+                    Set.of(Competition.WORLD_CUP), 1000, null, null, null, null, previous);
+            assertEquals(2, result.getOddsMatchCount());
+            assertEquals(2.0, result.getMatches().get(0).getSportteryNormalOdds().getWin());
+            assertEquals(1.5, result.getMatches().get(1).getSportteryNormalOdds().getWin());
+            assertNull(recent.getSportteryMatchId());
+            assertNull(recent.getSportteryNormalOdds());
+        }
+    }
 
     @Test
     void shouldExcludeScottishFaCupFromAllAndExplicitBettingBacktests() {

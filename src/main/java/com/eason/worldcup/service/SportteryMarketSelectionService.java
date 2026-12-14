@@ -1558,7 +1558,7 @@ public class SportteryMarketSelectionService {
         schedule.setAwayScore(entry.getAwayScore());
     }
 
-    private boolean hasBundledHistoricalOdds(MatchSchedule schedule) {
+    static boolean hasBundledHistoricalOdds(MatchSchedule schedule) {
         String matchId = schedule.getSportteryMatchId();
         return matchId != null
                 && matchId.startsWith("HIS-")

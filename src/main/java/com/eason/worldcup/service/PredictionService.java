@@ -20,6 +20,7 @@ import com.eason.worldcup.model.UserConfig;
 import com.eason.worldcup.util.ApplicationTime;
 import com.eason.worldcup.util.ClubTeamNameTranslator;
 import com.eason.worldcup.util.PoissonRandom;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -196,7 +197,10 @@ public class PredictionService {
         Competition effectiveCompetition = competition == null ? Competition.WORLD_CUP : competition;
         int simulationCount = normalizeSimulationCount(simulations);
         double effectiveHandicapSmoothingFactor = normalizeHandicapSmoothingFactor(handicapSmoothingFactor);
-        List<MatchSchedule> scheduleCandidates = dataRepository.findSchedulesByDate(date, effectiveCompetition);
+        List<MatchSchedule> scheduleCandidates = dataRepository.findSchedulesByDate(date, effectiveCompetition)
+                .stream()
+                .map(this::protectHistoricalOdds)
+                .toList();
         sportteryMarketSelectionService.updateSelections(scheduleCandidates);
         List<MatchSchedule> schedules = deduplicateSchedules(scheduleCandidates);
         List<MatchPredictionResponse> matches = schedules.stream()
@@ -415,9 +419,26 @@ public class PredictionService {
                 .filter(schedule -> from == null || !schedule.getMatchDate().isBefore(from))
                 .filter(schedule -> "COMPLETED".equalsIgnoreCase(schedule.getStatus()))
                 .filter(schedule -> schedule.getHomeScore() != null && schedule.getAwayScore() != null)
+                .map(this::copyForBacktest)
                 .toList();
-        sportteryMarketSelectionService.applyCachedSelections(candidates);
+        // 初盘已入库的场次按原始盘口结算，避免刷新缓存后混用不同时间的赔率
+        sportteryMarketSelectionService.applyCachedSelections(candidates.stream()
+                .filter(schedule -> !SportteryMarketSelectionService.hasBundledHistoricalOdds(schedule))
+                .toList());
         return deduplicateSchedules(candidates);
+    }
+
+    private MatchSchedule protectHistoricalOdds(MatchSchedule schedule) {
+        return SportteryMarketSelectionService.hasBundledHistoricalOdds(schedule)
+                ? copyForBacktest(schedule)
+                : schedule;
+    }
+
+    // 缓存匹配会清空再替换盘口字段，每个任务独立持有赛程，赔率对象本身只读
+    private MatchSchedule copyForBacktest(MatchSchedule schedule) {
+        MatchSchedule copy = new MatchSchedule();
+        BeanUtils.copyProperties(schedule, copy);
+        return copy;
     }
 
     UserConfig.ModelFactors resolveBacktestModelFactors(
@@ -467,6 +488,7 @@ public class PredictionService {
                 .filter(schedule -> !schedule.getMatchDate().isBefore(startDate))
                 .filter(schedule -> !schedule.getMatchDate().isAfter(endDate))
                 .filter(schedule -> "COMPLETED".equalsIgnoreCase(schedule.getStatus()))
+                .map(this::protectHistoricalOdds)
                 .toList();
         int matchedScheduleCount = sportteryMarketSelectionService.applyCachedSelections(schedules);
         int matchedOddsScheduleCount = (int) schedules.stream()
